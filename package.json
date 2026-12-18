@@ -1,0 +1,1 @@
+{"description":"FNF Paper Edition 1v1 online room server. Plain TCP, line-delimited JSON, no dependencies.","engines":{"node":">=18"},"main":"server.js","name":"fnf-paper-online-server","private":true,"scripts":{"start":"node server.js","test":"node test.js"},"version":"1.0.0"}
