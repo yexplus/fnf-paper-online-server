@@ -19,9 +19,9 @@ const ROOM_IDLE_MS = 30 * 60 * 1000;  // empty/waiting room lifetime
 const CLIENT_IDLE_MS = 90 * 1000;      // drop silent clients
 const PING_MS = 25 * 1000;             // server keepalive ping
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no I/L/O/0/1
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 
-/** code -> { code, players: [client|null, client|null], createdAt, lastActivity, song, difficulty, started } */
+/** code -> { code, players, createdAt, lastActivity, song, difficulty, started, public } */
 const rooms = new Map();
 let nextClientId = 1;
 
@@ -113,14 +113,39 @@ function handleMessage(client, msg) {
       const code = makeCode();
       if (!code) return sendError(client, 'server_full', 'could not allocate a room code');
       client.name = cleanString(msg.name, 24) || 'Player 1';
+      const isPublic = msg.public === true || msg.visibility === 'public';
       const room = {
         code, players: [client, null], createdAt: Date.now(),
-        lastActivity: Date.now(), song: '', difficulty: 'normal', started: false,
+        lastActivity: Date.now(), song: cleanString(msg.song, 64), difficulty: cleanString(msg.difficulty, 16) || 'normal', started: false,
+        public: isPublic,
       };
       rooms.set(code, room);
       client.room = room; client.slot = 0; client.ready = false;
-      log('room', code, 'created by', client.name);
-      return send(client, { t: 'created', code, player: 1, name: client.name });
+      log('room', code, isPublic ? 'public' : 'private', 'created by', client.name);
+      return send(client, { t: 'created', code, player: 1, name: client.name, public: isPublic });
+    }
+
+    case 'list': {
+      const list = [];
+      for (const room of rooms.values()) {
+        if (!room.public) continue;
+        const players = room.players.filter(Boolean).length;
+        if (players === 0) continue;
+        const host = room.players[0] || room.players[1];
+        list.push({
+          code: room.code,
+          host: host ? host.name : '',
+          song: room.song || '',
+          difficulty: room.difficulty || 'normal',
+          players,
+          maxPlayers: 2,
+          status: room.started ? 'in-game' : (players >= 2 ? 'full' : 'waiting'),
+          public: true,
+          createdAt: room.createdAt,
+        });
+      }
+      list.sort((a, b) => a.createdAt - b.createdAt);
+      return send(client, { t: 'rooms', rooms: list.slice(0, 50), serverTime: Date.now() });
     }
 
     case 'join': {
@@ -138,7 +163,8 @@ function handleMessage(client, msg) {
       log('room', code, 'joined by', client.name, 'slot', slot + 1);
       send(client, {
         t: 'joined', code, player: slot + 1, name: client.name,
-        peerName: peer ? peer.name : null,
+        peerName: peer ? peer.name : null, public: !!room.public,
+        song: room.song || '', difficulty: room.difficulty || 'normal',
       });
       if (peer) send(peer, { t: 'peer_joined', name: client.name, player: slot + 1 });
       return;

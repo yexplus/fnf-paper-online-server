@@ -66,11 +66,12 @@ async function main() {
   });
   console.log('server up on 127.0.0.1:' + port);
 
+  let b2;
   try {
     const a = await makeClient(port, 'A(host)');
     const b = await makeClient(port, 'B(guest)');
     const c = await makeClient(port, 'C(extra)');
-    assert.strictEqual((await a.waitType('welcome')).version, 1);
+    assert.strictEqual((await a.waitType('welcome')).version, 2);
     await b.waitType('welcome'); await c.waitType('welcome');
     console.log('PASS welcome x3');
 
@@ -159,6 +160,32 @@ async function main() {
     assert.strictEqual((await c.waitType('error')).code, 'room_not_found');
     console.log('PASS leave -> room removed');
 
+    // public listed, private not listed
+    a.send({ t: 'create', name: 'PubHost', public: true, song: '2hot', difficulty: 'normal' });
+    const pub = await a.waitType('created');
+    assert.strictEqual(pub.public, true);
+    c.send({ t: 'create', name: 'PrivHost' });
+    const priv = await c.waitType('created');
+    assert.strictEqual(priv.public, false);
+    b2 = await makeClient(port, 'D(browser)');
+    await b2.waitType('welcome');
+    b2.send({ t: 'list' });
+    const roomsMsg = await b2.waitType('rooms');
+    assert.strictEqual(roomsMsg.rooms.length, 1);
+    assert.strictEqual(roomsMsg.rooms[0].code, pub.code);
+    assert.strictEqual(roomsMsg.rooms[0].host, 'PubHost');
+    assert.strictEqual(roomsMsg.rooms[0].song, '2hot');
+    assert.strictEqual(roomsMsg.rooms[0].players, 1);
+    assert.strictEqual(roomsMsg.rooms[0].status, 'waiting');
+    assert.ok(!roomsMsg.rooms.some(r => r.code === priv.code));
+    console.log('PASS list shows public only, private hidden');
+    // join public from list
+    b2.send({ t: 'join', code: roomsMsg.rooms[0].code, name: 'BrowserGuest' });
+    const joinedPub = await b2.waitType('joined');
+    assert.strictEqual(joinedPub.public, true);
+    assert.strictEqual(joinedPub.song, '2hot');
+    console.log('PASS join public room from list');
+    b2.socket.destroy();
     a.socket.destroy(); c.socket.destroy();
     console.log('\nALL TESTS PASSED');
   } finally {

@@ -38,7 +38,8 @@ client -> server:
 
 | message | fields | meaning |
 |---|---|---|
-| `{"t":"create","name":"host"}` | name | create room, become player 1 (host) |
+| `{"t":"create","name":"host","public":false}` | name, public, song, difficulty | create room, become player 1 (host). public rooms are listed, private rooms are code only |
+| `{"t":"list"}` | | list active public rooms |
 | `{"t":"join","code":"AB3K","name":"guest"}` | code, name | join room as player 2 |
 | `{"t":"song","song":"bopeebo","difficulty":"hard"}` | song, difficulty | host only: pick song, relayed to guest |
 | `{"t":"ready","ready":true}` | ready; host may add song/difficulty | ready up; both ready starts the song |
@@ -53,8 +54,9 @@ server -> client:
 
 | message | meaning |
 |---|---|
-| `{"t":"welcome","version":1,"serverTime":...}` | sent on connect |
-| `{"t":"created","code":"AB3K","player":1,"name":...}` | room created, share the code |
+| `{"t":"welcome","version":2,"serverTime":...}` | sent on connect |
+| `{"t":"created","code":"AB3K","player":1,"name":...,"public":false}` | room created, share the code |
+| `{"t":"rooms","rooms":[...]}` | active public rooms: code, host, song, difficulty, players, status waiting/full/in-game. private rooms never listed |
 | `{"t":"joined","code":...,"player":2,"peerName":...}` | joined ok |
 | `{"t":"peer_joined","name":...}` | the other player arrived |
 | `{"t":"song","song":...,"difficulty":...}` / `song_ack` | host song pick / host confirmation |
