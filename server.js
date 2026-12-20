@@ -115,6 +115,16 @@ function maybeStart(room) {
 // Real Newgrounds auth: game socket is plain TCP (no TLS), so server
 // proxies NG gateway over HTTPS. App id is FNF's public NG app id.
 const NG_APP_ID = '51023:Pq9TDvTn';
+// Muse simulated-player bypass: only the SHA-256 hash lives here (public
+// repo); the token itself is kept locally by Muse and never ships in the
+// game client. Everyone else still needs a verified NG session.
+const MUSE_BYPASS_HASH = '1de45179f9b740c08cdb2434e5c34a8af178e640d74c85fb2821fee0dd4a934d';
+function isMuseToken(v) {
+  if (typeof v !== 'string' || v.length < 32 || v.length > 128) return false;
+  const h = crypto.createHash('sha256').update(v).digest();
+  const want = Buffer.from(MUSE_BYPASS_HASH, 'hex');
+  return h.length === want.length && crypto.timingSafeEqual(h, want);
+}
 function ngCall(component, params) {
   return new Promise((resolve) => {
     const call = Object.assign({ component }, params || {});
@@ -131,8 +141,12 @@ async function ngSessionUser(sessionId) {
   if (!/^[a-f0-9]{32,128}$/i.test(sessionId || '')) return null;
   const r = await ngCall('App.checkSession', { session_id: sessionId });
   const sess = r && r.result && r.result.data && r.result.data.session;
-  if (!sess || sess.expired || !sess.user || !sess.user.name) return null;
-  return cleanName(sess.user.name, '');
+  if (!sess || sess.expired || !sess.user) return null;
+  const u = sess.user;
+  // user.name can come back as the numeric id; never show that as username.
+  const raw = [u.name, u.username, u.userName, u.displayName]
+    .find((v) => typeof v === 'string' && v.trim() && !/^\d+$/.test(v.trim()));
+  return raw ? cleanName(raw, '') : null;
 }
 
 function handleMessage(client, msg) {
@@ -147,6 +161,13 @@ function handleMessage(client, msg) {
     case 'pong':
       return; // reply to server keepalive
 
+
+    case 'muse_auth': {
+      if (!isMuseToken(msg.token)) return sendError(client, 'ng_required', 'login on newgrounds required');
+      client.ngName = 'muse';
+      client.muse = true;
+      return send(client, { t: 'muse_ok', name: 'muse' });
+    }
 
     case 'ng_start': {
       ngCall('App.startSession').then((r) => {
