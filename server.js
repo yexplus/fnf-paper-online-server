@@ -189,12 +189,14 @@ function handleMessage(client, msg) {
         client.room.difficulty = cleanString(msg.difficulty, 16) || client.room.difficulty;
       }
       client.ready = msg.ready !== false;
+      if (['bf','hex','whitty'].includes(msg.character)) client.character = msg.character;
       client.room.lastActivity = Date.now();
       send(client, { t: 'ready_ack', ready: client.ready });
       const peer = peerOf(client);
       if (peer) send(peer, {
         t: 'peer_ready', ready: client.ready,
         song: client.room.song, difficulty: client.room.difficulty,
+        character: client.character || 'bf',
       });
       return maybeStart(client.room);
     }
@@ -211,6 +213,8 @@ function handleMessage(client, msg) {
         health: cleanNumber(msg.health, 0, 2),
         accuracy: cleanNumber(msg.accuracy, 0, 100),
         songPos: cleanNumber(msg.songPos, -1e6, 1e7),
+        maxScore: cleanNumber(msg.maxScore, 0, 1e9),
+        character: ['bf','hex','whitty'].includes(msg.character) ? msg.character : 'bf',
       });
     }
 
@@ -239,6 +243,7 @@ function handleMessage(client, msg) {
         combo: cleanNumber(msg.combo, 0, 1e6),
         misses: cleanNumber(msg.misses, 0, 1e6),
         accuracy: cleanNumber(msg.accuracy, 0, 100),
+        maxScore: cleanNumber(msg.maxScore, 0, 1e9),
       });
       return;
     }
