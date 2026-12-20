@@ -9,6 +9,7 @@
  * internal port at 7777, so the proxy and this process always agree.
  */
 const net = require('net');
+const https = require('https');
 const crypto = require('crypto');
 
 const HOST = process.env.HOST || '0.0.0.0';
@@ -110,6 +111,30 @@ function maybeStart(room) {
   log('room', room.code, 'started', base.song, base.difficulty);
 }
 
+
+// Real Newgrounds auth: game socket is plain TCP (no TLS), so server
+// proxies NG gateway over HTTPS. App id is FNF's public NG app id.
+const NG_APP_ID = '51023:Pq9TDvTn';
+function ngCall(component, params) {
+  return new Promise((resolve) => {
+    const call = Object.assign({ component }, params || {});
+    const body = 'input=' + encodeURIComponent(JSON.stringify({ app_id: NG_APP_ID, call }));
+    const req = https.request({ host: 'www.newgrounds.io', path: '/gateway_v3.php', method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) }, timeout: 15000 },
+      (res) => { let d=''; res.on('data',c=>d+=c); res.on('end',()=>{ try{resolve(JSON.parse(d));}catch(_){resolve(null);} }); });
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.end(body);
+  });
+}
+async function ngSessionUser(sessionId) {
+  if (!/^[a-f0-9]{32,128}$/i.test(sessionId || '')) return null;
+  const r = await ngCall('App.checkSession', { session_id: sessionId });
+  const sess = r && r.result && r.result.data && r.result.data.session;
+  if (!sess || sess.expired || !sess.user || !sess.user.name) return null;
+  return cleanName(sess.user.name, '');
+}
+
 function handleMessage(client, msg) {
   if (!msg || typeof msg.t !== 'string') {
     return sendError(client, 'bad_message', 'expected a JSON object with a "t" field');
@@ -122,12 +147,33 @@ function handleMessage(client, msg) {
     case 'pong':
       return; // reply to server keepalive
 
+
+    case 'ng_start': {
+      ngCall('App.startSession').then((r) => {
+        const sess = r && r.result && r.result.data && r.result.data.session;
+        if (!sess || !sess.id) return sendError(client, 'ng_failed', 'newgrounds login unavailable');
+        client.ngSession = sess.id;
+        send(client, { t: 'ng_session', session: sess.id, passport: sess.passport_url || ('https://www.newgrounds.com/passport/remote/' + sess.id) });
+      });
+      return;
+    }
+    case 'ng_check': {
+      const sid = cleanString(msg.session, 128) || client.ngSession || '';
+      ngSessionUser(sid).then((name) => {
+        if (name) { client.ngName = name; client.ngSession = sid; }
+        send(client, { t: 'ng_status', loggedIn: !!name, name: name || '' });
+      });
+      return;
+    }
+
     case 'create': {
+      if (!client.ngName && process.env.NG_TEST_BYPASS !== '1') return sendError(client, 'ng_required', 'login on newgrounds required');
+      if (process.env.NG_TEST_BYPASS === '1') client.ngName = cleanName(msg.name, '');
       if (client.room) return sendError(client, 'already_in_room', 'leave your current room first');
       if (rooms.size >= MAX_ROOMS) return sendError(client, 'server_full', 'too many rooms right now');
       const code = makeCode();
       if (!code) return sendError(client, 'server_full', 'could not allocate a room code');
-      client.name = cleanName(msg.name, 'Player1');
+      client.name = client.ngName || cleanName(msg.name, 'Player1');
       const isPublic = msg.public === true || msg.visibility === 'public';
       const room = {
         code, players: [client, null], createdAt: Date.now(),
@@ -164,13 +210,15 @@ function handleMessage(client, msg) {
     }
 
     case 'join': {
+      if (!client.ngName && process.env.NG_TEST_BYPASS !== '1') return sendError(client, 'ng_required', 'login on newgrounds required');
+      if (process.env.NG_TEST_BYPASS === '1') client.ngName = cleanName(msg.name, '');
       if (client.room) return sendError(client, 'already_in_room', 'leave your current room first');
       const code = cleanString(msg.code, 8).toUpperCase();
       const room = rooms.get(code);
       if (!room) return sendError(client, 'room_not_found', 'no room with that code');
       if (room.players[0] && room.players[1]) return sendError(client, 'room_full', 'that room already has 2 players');
       const slot = room.players[0] ? 1 : 0;
-      client.name = cleanName(msg.name, 'Player' + (slot + 1));
+      client.name = client.ngName || cleanName(msg.name, 'Player' + (slot + 1));
       room.players[slot] = client;
       room.lastActivity = Date.now();
       client.room = room; client.slot = slot; client.ready = false;

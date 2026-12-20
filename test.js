@@ -50,7 +50,7 @@ function makeClient(port, label) {
 
 async function main() {
   const child = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
-    env: { ...process.env, PORT: '0', HOST: '127.0.0.1' },
+    env: { ...process.env, PORT: '0', HOST: '127.0.0.1', NG_TEST_BYPASS: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let serverLog = '';
