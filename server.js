@@ -47,6 +47,20 @@ function cleanNumber(v, min, max) {
   if (!Number.isFinite(n)) return 0;
   return Math.min(max, Math.max(min, n));
 }
+// Newgrounds-style username: letters, digits, underscore, hyphen; 1-24 chars.
+// Anything else (spaces, quotes, backslash, punctuation, control chars) is
+// stripped, never relayed. Empty after stripping -> fallback.
+function cleanName(v, fallback) {
+  if (typeof v !== 'string') return fallback;
+  const cleaned = v.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
+  return cleaned || fallback;
+}
+// Character id: any lowercase slug (bf, hex, whitty, pico, senpai-angry, ...),
+// not a fixed whitelist, so new characters need no server change.
+const CHARACTER_RE = /^[a-z0-9-]{1,32}$/;
+function cleanCharacter(v, fallback) {
+  return (typeof v === 'string' && CHARACTER_RE.test(v)) ? v : fallback;
+}
 
 function send(client, obj) {
   if (client.socket.destroyed || !client.socket.writable) return;
@@ -73,7 +87,7 @@ function leaveRoom(client, reason) {
   if (peer) {
     peer.ready = false;
     room.started = false;
-    send(peer, { t: 'peer_left', reason: reason || 'left', name: client.name });
+    send(peer, { t: 'peer_left', reason: reason || 'left', name: client.name, peerName: client.name });
   }
   if (!room.players[0] && !room.players[1]) rooms.delete(room.code);
 }
@@ -82,7 +96,7 @@ function maybeStart(room) {
   const [a, b] = room.players;
   if (!a || !b || !a.ready || !b.ready || room.started) return;
   room.started = true;
-  const msg = {
+  const base = {
     t: 'start',
     code: room.code,
     song: room.song || '',
@@ -90,9 +104,10 @@ function maybeStart(room) {
     startInMs: 3000,
     serverTime: Date.now(),
   };
-  send(a, msg);
-  send(b, msg);
-  log('room', room.code, 'started', msg.song, msg.difficulty);
+  // peerName is per-recipient: each player learns the other's username.
+  send(a, { ...base, peerName: b.name });
+  send(b, { ...base, peerName: a.name });
+  log('room', room.code, 'started', base.song, base.difficulty);
 }
 
 function handleMessage(client, msg) {
@@ -112,7 +127,7 @@ function handleMessage(client, msg) {
       if (rooms.size >= MAX_ROOMS) return sendError(client, 'server_full', 'too many rooms right now');
       const code = makeCode();
       if (!code) return sendError(client, 'server_full', 'could not allocate a room code');
-      client.name = cleanString(msg.name, 24) || 'Player 1';
+      client.name = cleanName(msg.name, 'Player1');
       const isPublic = msg.public === true || msg.visibility === 'public';
       const room = {
         code, players: [client, null], createdAt: Date.now(),
@@ -155,7 +170,7 @@ function handleMessage(client, msg) {
       if (!room) return sendError(client, 'room_not_found', 'no room with that code');
       if (room.players[0] && room.players[1]) return sendError(client, 'room_full', 'that room already has 2 players');
       const slot = room.players[0] ? 1 : 0;
-      client.name = cleanString(msg.name, 24) || ('Player ' + (slot + 1));
+      client.name = cleanName(msg.name, 'Player' + (slot + 1));
       room.players[slot] = client;
       room.lastActivity = Date.now();
       client.room = room; client.slot = slot; client.ready = false;
@@ -166,7 +181,7 @@ function handleMessage(client, msg) {
         peerName: peer ? peer.name : null, public: !!room.public,
         song: room.song || '', difficulty: room.difficulty || 'normal',
       });
-      if (peer) send(peer, { t: 'peer_joined', name: client.name, player: slot + 1 });
+      if (peer) send(peer, { t: 'peer_joined', name: client.name, peerName: client.name, player: slot + 1 });
       return;
     }
 
@@ -189,14 +204,14 @@ function handleMessage(client, msg) {
         client.room.difficulty = cleanString(msg.difficulty, 16) || client.room.difficulty;
       }
       client.ready = msg.ready !== false;
-      if (['bf','hex','whitty'].includes(msg.character)) client.character = msg.character;
+      client.character = cleanCharacter(msg.character, client.character || 'bf');
       client.room.lastActivity = Date.now();
       send(client, { t: 'ready_ack', ready: client.ready });
       const peer = peerOf(client);
       if (peer) send(peer, {
-        t: 'peer_ready', ready: client.ready,
+        t: 'peer_ready', ready: client.ready, peerName: client.name,
         song: client.room.song, difficulty: client.room.difficulty,
-        character: client.character || 'bf',
+        character: client.character,
       });
       return maybeStart(client.room);
     }
@@ -204,9 +219,11 @@ function handleMessage(client, msg) {
     case 'state': { // score/combo/health HUD relay, a few times per second
       const peer = peerOf(client);
       if (!peer) return;
+      client.character = cleanCharacter(msg.character, client.character || 'bf');
       client.room.lastActivity = Date.now();
       return send(peer, {
         t: 'peer_state',
+        peerName: client.name,
         score: cleanNumber(msg.score, 0, 1e9),
         combo: cleanNumber(msg.combo, 0, 1e6),
         misses: cleanNumber(msg.misses, 0, 1e6),
@@ -214,7 +231,7 @@ function handleMessage(client, msg) {
         accuracy: cleanNumber(msg.accuracy, 0, 100),
         songPos: cleanNumber(msg.songPos, -1e6, 1e7),
         maxScore: cleanNumber(msg.maxScore, 0, 1e9),
-        character: ['bf','hex','whitty'].includes(msg.character) ? msg.character : 'bf',
+        character: client.character,
       });
     }
 
@@ -234,11 +251,14 @@ function handleMessage(client, msg) {
       const peer = peerOf(client);
       if (!client.room) return sendError(client, 'not_in_room', 'create or join a room first');
       client.ready = false;
+      client.character = cleanCharacter(msg.character, client.character || 'bf');
       client.room.started = false;
       client.room.lastActivity = Date.now();
       send(client, { t: 'finish_ack' });
       if (peer) send(peer, {
         t: 'peer_finish',
+        peerName: client.name,
+        character: client.character,
         score: cleanNumber(msg.score, 0, 1e9),
         combo: cleanNumber(msg.combo, 0, 1e6),
         misses: cleanNumber(msg.misses, 0, 1e6),
@@ -266,7 +286,7 @@ const server = net.createServer((socket) => {
   // least this often, otherwise the connection is considered dead.
   socket.setTimeout(CLIENT_IDLE_MS, () => { log('client idle socket timeout'); socket.destroy(); });
   const client = {
-    id: nextClientId++, socket, name: '', room: null, slot: -1,
+    id: nextClientId++, socket, name: '', character: 'bf', room: null, slot: -1,
     ready: false, lastSeen: Date.now(), buffer: '', msgWindowStart: Date.now(), msgCount: 0,
   };
   log('client', client.id, 'connected from', socket.remoteAddress);
