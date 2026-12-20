@@ -199,7 +199,7 @@ function handleMessage(client, msg) {
       const room = {
         code, players: [client, null], createdAt: Date.now(),
         lastActivity: Date.now(), song: cleanString(msg.song, 64), difficulty: cleanString(msg.difficulty, 16) || 'normal', started: false,
-        public: isPublic,
+        public: isPublic, listId: crypto.randomBytes(8).toString('hex'),
       };
       rooms.set(code, room);
       client.room = room; client.slot = 0; client.ready = false;
@@ -210,19 +210,21 @@ function handleMessage(client, msg) {
     case 'list': {
       const list = [];
       for (const room of rooms.values()) {
-        if (!room.public) continue;
+        // Private rooms are listed too, but their code is never shown:
+        // only an opaque listId, host and song. Joining needs the code.
         const players = room.players.filter(Boolean).length;
         if (players === 0) continue;
         const host = room.players[0] || room.players[1];
         list.push({
-          code: room.code,
+          id: room.listId || '',
+          code: room.public ? room.code : '',
           host: host ? host.name : '',
           song: room.song || '',
           difficulty: room.difficulty || 'normal',
           players,
           maxPlayers: 2,
           status: room.started ? 'in-game' : (players >= 2 ? 'full' : 'waiting'),
-          public: true,
+          public: !!room.public,
           createdAt: room.createdAt,
         });
       }
@@ -237,6 +239,7 @@ function handleMessage(client, msg) {
       const code = cleanString(msg.code, 8).toUpperCase();
       const room = rooms.get(code);
       if (!room) return sendError(client, 'room_not_found', 'no room with that code');
+      if (msg.listId && room.listId !== cleanString(msg.listId, 32)) return sendError(client, 'room_not_found', 'wrong code for that room');
       if (room.players[0] && room.players[1]) return sendError(client, 'room_full', 'that room already has 2 players');
       const slot = room.players[0] ? 1 : 0;
       client.name = client.ngName || cleanName(msg.name, 'Player' + (slot + 1));

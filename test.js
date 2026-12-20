@@ -178,14 +178,16 @@ async function main() {
     await b2.waitType('welcome');
     b2.send({ t: 'list' });
     const roomsMsg = await b2.waitType('rooms');
-    assert.strictEqual(roomsMsg.rooms.length, 1);
+    assert.strictEqual(roomsMsg.rooms.length, 2);
     assert.strictEqual(roomsMsg.rooms[0].code, pub.code);
+    const privListed = roomsMsg.rooms.find(r => r.public === false);
+    assert.ok(privListed && privListed.code === '' && privListed.id && privListed.host === 'PrivHost');
     assert.strictEqual(roomsMsg.rooms[0].host, 'PubHost');
     assert.strictEqual(roomsMsg.rooms[0].song, '2hot');
     assert.strictEqual(roomsMsg.rooms[0].players, 1);
     assert.strictEqual(roomsMsg.rooms[0].status, 'waiting');
     assert.ok(!roomsMsg.rooms.some(r => r.code === priv.code));
-    console.log('PASS list shows public only, private hidden');
+    console.log('PASS list shows public + private locked, private code hidden');
     // join public from list
     b2.send({ t: 'join', code: roomsMsg.rooms[0].code, name: 'BrowserGuest' });
     const joinedPub = await b2.waitType('joined');
