@@ -299,6 +299,10 @@ function handleMessage(client, msg) {
       }
       client.ready = msg.ready !== false;
       client.character = cleanCharacter(msg.character, client.character || 'bf');
+      // Fairness: each side's own max fair score (notes*350 on the
+      // side they actually play), relayed before start so health
+      // never compares against the wrong side's max.
+      if (msg.maxScore) client.maxScore = cleanNumber(msg.maxScore, 0, 1e9);
       client.room.lastActivity = Date.now();
       send(client, { t: 'ready_ack', ready: client.ready });
       const peer = peerOf(client);
@@ -306,6 +310,7 @@ function handleMessage(client, msg) {
         t: 'peer_ready', ready: client.ready, peerName: client.name,
         song: client.room.song, difficulty: client.room.difficulty,
         character: client.character,
+        maxScore: client.maxScore || 0,
       });
       return maybeStart(client.room);
     }
