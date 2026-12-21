@@ -330,6 +330,11 @@ function handleMessage(client, msg) {
         accuracy: cleanNumber(msg.accuracy, 0, 100),
         songPos: cleanNumber(msg.songPos, -1e6, 1e7),
         maxScore: cleanNumber(msg.maxScore, 0, 1e9),
+        ping: cleanNumber(msg.ping, 0, 1e6),
+        sick: cleanNumber(msg.sick, 0, 1e6),
+        good: cleanNumber(msg.good, 0, 1e6),
+        bad: cleanNumber(msg.bad, 0, 1e6),
+        shit: cleanNumber(msg.shit, 0, 1e6),
         character: client.character,
       });
     }
