@@ -102,7 +102,7 @@ function maybeStart(room) {
     code: room.code,
     song: room.song || '',
     difficulty: room.difficulty || 'normal',
-    startInMs: 3000,
+    startInMs: 5000,
     serverTime: Date.now(),
   };
   // peerName is per-recipient: each player learns the other's username.
@@ -349,6 +349,13 @@ function handleMessage(client, msg) {
         judgement: cleanString(msg.judgement, 16),
         songPos: cleanNumber(msg.songPos, -1e6, 1e7),
       });
+    }
+
+    case 'pause': case 'resume': {
+      const peer = peerOf(client);
+      if (!peer) return;
+      client.room.lastActivity = Date.now();
+      return send(peer, { t: msg.t === 'pause' ? 'peer_pause' : 'peer_resume', peerName: client.name });
     }
 
     case 'finish': {
