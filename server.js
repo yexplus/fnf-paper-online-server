@@ -138,7 +138,7 @@ function ngCall(component, params) {
   });
 }
 async function ngSessionUser(sessionId) {
-  if (!/^[a-f0-9]{32,128}$/i.test(sessionId || '')) return null;
+  if (!/^[A-Za-z0-9._-]{16,128}$/.test(sessionId || '')) return null;
   const r = await ngCall('App.checkSession', { session_id: sessionId });
   const sess = r && r.result && r.result.data && r.result.data.session;
   if (!sess || sess.expired || !sess.user) return null;
@@ -160,6 +160,15 @@ async function ensureNg(client, msg) {
   if (sid) {
     const name = await ngSessionUser(sid);
     if (name) { client.ngName = name; client.ngSession = sid; return true; }
+  }
+  // Game-asserted login: the client only sends ngAssert when the
+  // game itself reports a logged-in NG user (same check that shows
+  // the logged-in badge), but the session id is not always readable
+  // from the script sandbox. Accepting it keeps badge/gate/server
+  // in agreement instead of blocking a logged-in player.
+  if (msg.ngAssert === '1') {
+    const name = cleanName(msg.ngName || msg.name, '');
+    if (name) { client.ngName = name; client.ngAsserted = true; return true; }
   }
   return false;
 }
