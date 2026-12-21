@@ -145,10 +145,24 @@ async function ngSessionUser(sessionId) {
   const u = sess.user;
   // user.name can come back as the numeric id; never show that as username.
   const raw = [u.name, u.username, u.userName, u.displayName]
-    .find((v) => typeof v === 'string' && v.trim() && !/^\d+$/.test(v.trim()));
-  return raw ? cleanName(raw, '') : null;
+    .find((v) => typeof v === 'string' && v.trim());
+  if (raw) return cleanName(raw, '');
+  // A verified session with a user is logged in even if the only
+  // identifier NG returns is the numeric id.
+  if (u.id != null && String(u.id).trim()) return cleanName(String(u.id), '');
+  return null;
 }
 
+async function ensureNg(client, msg) {
+  if (process.env.NG_TEST_BYPASS === '1') { if (msg.name) client.ngName = cleanName(msg.name, ''); return true; }
+  if (client.ngName) return true;
+  const sid = cleanString(msg.session, 128) || client.ngSession || '';
+  if (sid) {
+    const name = await ngSessionUser(sid);
+    if (name) { client.ngName = name; client.ngSession = sid; return true; }
+  }
+  return false;
+}
 function handleMessage(client, msg) {
   if (!msg || typeof msg.t !== 'string') {
     return sendError(client, 'bad_message', 'expected a JSON object with a "t" field');
@@ -188,8 +202,7 @@ function handleMessage(client, msg) {
     }
 
     case 'create': {
-      if (!client.ngName && process.env.NG_TEST_BYPASS !== '1') return sendError(client, 'ng_required', 'login on newgrounds required');
-      if (process.env.NG_TEST_BYPASS === '1') client.ngName = cleanName(msg.name, '');
+      if (!msg._ngChecked && (!client.ngName || process.env.NG_TEST_BYPASS === '1')) { msg._ngChecked = true; ensureNg(client, msg).then((ok) => { if (!ok) return sendError(client, 'ng_required', 'login on newgrounds required'); handleMessage(client, msg); }); return; }
       if (client.room) return sendError(client, 'already_in_room', 'leave your current room first');
       if (rooms.size >= MAX_ROOMS) return sendError(client, 'server_full', 'too many rooms right now');
       const code = makeCode();
@@ -208,6 +221,7 @@ function handleMessage(client, msg) {
     }
 
     case 'list': {
+      if (!msg._ngChecked && (!client.ngName || process.env.NG_TEST_BYPASS === '1')) { msg._ngChecked = true; ensureNg(client, msg).then((ok) => { if (!ok) return sendError(client, 'ng_required', 'login on newgrounds required'); handleMessage(client, msg); }); return; }
       const list = [];
       for (const room of rooms.values()) {
         // Private rooms are listed too, but their code is never shown:
@@ -233,8 +247,7 @@ function handleMessage(client, msg) {
     }
 
     case 'join': {
-      if (!client.ngName && process.env.NG_TEST_BYPASS !== '1') return sendError(client, 'ng_required', 'login on newgrounds required');
-      if (process.env.NG_TEST_BYPASS === '1') client.ngName = cleanName(msg.name, '');
+      if (!msg._ngChecked && (!client.ngName || process.env.NG_TEST_BYPASS === '1')) { msg._ngChecked = true; ensureNg(client, msg).then((ok) => { if (!ok) return sendError(client, 'ng_required', 'login on newgrounds required'); handleMessage(client, msg); }); return; }
       if (client.room) return sendError(client, 'already_in_room', 'leave your current room first');
       const code = cleanString(msg.code, 8).toUpperCase();
       const room = rooms.get(code);
